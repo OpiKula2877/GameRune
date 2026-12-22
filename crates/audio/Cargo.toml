@@ -1,0 +1,12 @@
+[package]
+name = "gamerune-audio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+audioadapter-buffers = "5.2.0"
+cpal = "0.18.2"
+nnnoiseless = { version = "0.5.2", default-features = false }
+opus-rs = "0.1.42"
+rubato = "5.1.1"

@@ -1,0 +1,61 @@
+[package]
+name = "gamerune"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Voice and text chat for playing games with friends"
+build = "build.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+eframe = { version = "0.38.1", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "system_fonts",
+] }
+# Both people must see the same pictures, so they come with the app.
+epaint_default_fonts = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
+gamerune-audio = { version = "0.1.0", path = "../audio" }
+gamerune-net = { version = "0.1.0", path = "../net" }
+gamerune-proto = { version = "0.1.0", path = "../proto" }
+iroh = "1.7.0"
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38.1", features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"
+
+[package.metadata.packager]
+product-name = "GameRune"
+identifier = "gamerune"
+publisher = "GameRune"
+before-packaging-command = "cargo build --release -p gamerune"
+formats = ["nsis"]
+icons = ["assets/icon.ico"]
+out-dir = "../../dist"
+
+[package.metadata.packager.nsis]
+# For one Windows account, so it needs no administrator.
+installer-mode = "currentUser"
+installer-icon = "assets/icon.ico"
+languages = ["English", "Czech"]
+custom-language-file = { Czech = "assets/installer-cs.nsh" }
+appdata-paths = ["$APPDATA\\GameRune"]
