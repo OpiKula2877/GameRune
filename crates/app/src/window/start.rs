@@ -1,20 +1,31 @@
 //! Join or host, the first start, and saved servers.
 
 use chrono::{DateTime, Local, Utc};
-use eframe::egui::{CentralPanel, Color32, Frame, Key, Margin, Panel, RichText, ScrollArea, Ui};
+use eframe::egui::{
+    Align, CentralPanel, Frame, Key, Layout, Margin, Panel, RichText, ScrollArea, Sense, Ui,
+    UiBuilder, vec2,
+};
 use gamerune_net::{End, HostCode, store::SavedServer};
 use gamerune_proto::{
     PeerId,
     msg::{Refusal, clean_name},
 };
 
-use super::{App, Page, note, pressed_enter, small, strip, title};
+use super::{
+    App, Page,
+    frame::{BAR, heading},
+    note, pressed_enter, small, strip, title,
+};
 use crate::{
     core::Ended,
+    scene,
     text::Text,
     theme::*,
-    widgets::{Kind, button, button_if, code_field, field},
+    widgets::{Kind, button, button_if, code_field, field, plated},
 };
+
+/// Where pages begin, in line with their headings.
+pub(super) const LEFT: f32 = 52.0;
 
 pub fn why_it_ended(ended: &Ended, t: &Text) -> Option<String> {
     let code = ended.code.as_ref().map(ToString::to_string);
@@ -48,16 +59,22 @@ fn last_joined(server: &SavedServer, t: &Text) -> String {
 impl App {
     pub(super) fn first_start(&mut self, ui: &mut Ui) {
         let t = self.text();
+        let height = high(ui);
+        self.head(ui, 0, height, |_, ui, land| {
+            heading(ui, land, LEFT, t.name_title, None);
+        });
         CentralPanel::default()
             .frame(Frame::new().fill(FLOOR).inner_margin(Margin {
-                left: 72,
+                left: LEFT as i8,
                 right: 72,
-                top: 120,
+                top: 6,
                 bottom: 20,
             }))
             .show(ui, |ui| {
+                // A panel is as wide as the window, whatever is asked of it.
+                let mut ui = ui.new_child(UiBuilder::new());
+                let ui = &mut ui;
                 ui.set_max_width(440.0);
-                ui.label(RichText::new(t.name_title).font(bold(28.0)).color(CHALK));
                 note(ui, t.name_body);
                 ui.add_space(14.0);
                 let response = field(ui, t.name, &mut self.name, "", WELL);
@@ -79,27 +96,31 @@ impl App {
 
     pub(super) fn start_page(&mut self, ui: &mut Ui) {
         let t = self.text();
+        let look = self.core.settings.look;
+        let height = high(ui);
+        self.head(ui, look, height, |_, ui, land| {
+            heading(ui, land, LEFT, t.start_title, None);
+        });
         Panel::right("saved")
             .exact_size((ui.available_width() * 0.36).clamp(300.0, 430.0))
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(SLATE).inner_margin(Margin {
-                left: 28,
-                right: 24,
-                top: 44,
+            .frame(Frame::new().fill(FLOOR).inner_margin(Margin {
+                left: 12,
+                right: 28,
+                top: 8,
                 bottom: 20,
             }))
             .show(ui, |ui| self.saved_list(ui));
 
         CentralPanel::default()
             .frame(Frame::new().fill(FLOOR).inner_margin(Margin {
-                left: 72,
+                left: LEFT as i8,
                 right: 32,
-                top: 78,
+                top: 6,
                 bottom: 20,
             }))
             .show(ui, |ui| {
-                ui.label(RichText::new(t.start_title).font(bold(28.0)).color(CHALK));
                 ui.scope(|ui| {
                     ui.set_max_width(430.0);
                     note(ui, t.start_body);
@@ -173,28 +194,9 @@ impl App {
         ScrollArea::vertical().show(ui, |ui| {
             for s in &list {
                 ui.push_id(s.host, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.set_min_height(48.0);
-                        let text_width = ui.available_width() - 90.0;
-                        ui.vertical(|ui| {
-                            ui.set_width(text_width);
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            let name = RichText::new(&s.name).font(bold(TEXT)).color(CHALK);
-                            ui.add(eframe::egui::Label::new(name).truncate());
-                            small(ui, &last_joined(s, t));
-                        });
-                        let right = eframe::egui::Layout::right_to_left(eframe::egui::Align::TOP);
-                        ui.with_layout(right, |ui| {
-                            let answer = button(ui, t.join, Kind::Plain);
-                            // Several buttons here say the same.
-                            let label = format!("{} {}", t.join, s.name);
-                            ui.ctx()
-                                .accesskit_node_builder(answer.id, |n| n.set_label(label));
-                            if answer.clicked() {
-                                join = Some(s.host);
-                            }
-                        });
-                    });
+                    if self.saved_server(ui, s) {
+                        join = Some(s.host);
+                    }
                 });
                 ui.add_space(8.0);
             }
@@ -205,15 +207,49 @@ impl App {
         }
     }
 
+    fn saved_server(&self, ui: &mut Ui, s: &SavedServer) -> bool {
+        let t = self.text();
+        plated(ui, SLATE, Margin::same(10), |ui| {
+            ui.horizontal(|ui| {
+                ui.set_min_height(44.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(68.0, 44.0), Sense::hover());
+                scene::paint(ui.painter(), rect, s.look, SLATE);
+                let text_width = ui.available_width() - 90.0;
+                ui.vertical(|ui| {
+                    ui.set_width(text_width);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let name = RichText::new(&s.name).font(bold(TEXT)).color(CHALK);
+                    ui.add(eframe::egui::Label::new(name).truncate());
+                    small(ui, &last_joined(s, t));
+                });
+                let right = Layout::right_to_left(Align::Center);
+                ui.with_layout(right, |ui| {
+                    let answer = button(ui, t.join, Kind::Plain);
+                    // Several buttons here say the same.
+                    let label = format!("{} {}", t.join, s.name);
+                    ui.ctx()
+                        .accesskit_node_builder(answer.id, |n| n.set_label(label));
+                    answer.clicked()
+                })
+                .inner
+            })
+            .inner
+        })
+        .inner
+    }
+
     pub(super) fn saved_page(&mut self, ui: &mut Ui, host: PeerId) {
         let t = self.text();
         let Some(server) = self.core.servers.iter().find(|s| s.host == host).cloned() else {
             self.open(Page::Start);
             return;
         };
-        page_frame(ui, FLOOR, |ui| {
+        let height = high(ui);
+        self.head(ui, server.look, height, |_, ui, land| {
+            heading(ui, land, LEFT, &server.name, None);
+        });
+        page_frame(ui, |ui| {
             ui.set_max_width(480.0);
-            ui.label(RichText::new(&server.name).font(bold(28.0)).color(CHALK));
             note(ui, &last_joined(&server, t));
             if let Some(call) = &self.core.call {
                 note(ui, &(t.leaves)(call.title()));
@@ -237,7 +273,7 @@ impl App {
         use gamerune_net::Phase;
         let t = self.text();
         let Some(call) = &self.core.call else { return };
-        let (heading, text) = match (&call.phase, call.symbols) {
+        let (what, text) = match (&call.phase, call.symbols) {
             (Phase::Waiting, Some(_)) => (t.waiting_title, Some(t.waiting_body)),
             (Phase::Searching, _) if call.hosting => (t.checking, None),
             (Phase::Searching, _) => (t.looking, None),
@@ -246,9 +282,13 @@ impl App {
         let symbols = call.symbols;
         let label = call.title().to_owned();
         let lang = self.core.settings.lang;
-        page_frame(ui, FLOOR, |ui| {
+        let look = self.core.look();
+        let height = high(ui);
+        self.head(ui, look, height, |_, ui, land| {
+            heading(ui, land, LEFT, what, None);
+        });
+        page_frame(ui, |ui| {
             ui.set_max_width(520.0);
-            ui.label(RichText::new(heading).font(bold(28.0)).color(CHALK));
             match text {
                 Some(text) => note(ui, text),
                 None => {
@@ -269,15 +309,20 @@ impl App {
     }
 }
 
-pub(super) fn page_frame(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui)) {
+/// Where there is little to do, the landscape gets more of the window.
+fn high(ui: &Ui) -> f32 {
+    (ui.available_height() * 0.36).clamp(BAR + 150.0, BAR + 300.0)
+}
+
+fn page_frame(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     CentralPanel::default()
-        .frame(Frame::new().fill(fill).inner_margin(Margin {
-            left: 72,
+        .frame(Frame::new().fill(FLOOR).inner_margin(Margin {
+            left: LEFT as i8,
             right: 32,
-            top: 78,
+            top: 6,
             bottom: 20,
         }))
-        .show(ui, add);
+        .show(ui, |ui| ui.scope(add));
 }
 
 pub(super) fn section(ui: &mut Ui, text: &str) {

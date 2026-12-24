@@ -76,6 +76,7 @@ async fn session(
         code,
         &options.name,
     );
+    member.wear(options.badge);
     on_event(Event::Phase(Phase::Connecting));
     let mut deadline: Option<Instant> = None;
     let mut pause = Duration::from_secs(1);
@@ -219,10 +220,10 @@ async fn talk(
 pub fn message(member: &mut Member, command: Command, on_event: &OnEvent) -> Option<ClientMsg> {
     Some(match command {
         Command::Join(room) => member.join(room),
-        Command::Text(text) => {
-            let message = member.text(&text);
+        Command::Say(say) => {
+            let message = member.say(say.clone());
             if message.is_none() {
-                on_event(Event::NotSent(text));
+                on_event(Event::NotSent(say));
             }
             return message;
         }
@@ -230,6 +231,8 @@ pub fn message(member: &mut Member, command: Command, on_event: &OnEvent) -> Opt
         Command::EditRoom { id, name, mode } => ClientMsg::EditRoom { id, name, mode },
         Command::DeleteRoom(id) => ClientMsg::DeleteRoom(id),
         Command::Status { muted, deafened } => ClientMsg::Status { muted, deafened },
+        Command::Badge(badge) => member.wear(badge),
+        Command::Look(look) => ClientMsg::Look(look),
         Command::Admit(id) => ClientMsg::Admit(id),
         Command::Decline(id) => ClientMsg::Decline(id),
         Command::Remove(id) => ClientMsg::Remove(id),

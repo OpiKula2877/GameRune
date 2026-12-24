@@ -7,6 +7,7 @@ use std::{
 };
 
 use gamerune_net::*;
+use gamerune_proto::say::Badge;
 use gamerune_proto::{SecretKey, code::Code, member::MemberEvent};
 
 fn start(
@@ -22,6 +23,8 @@ fn host(code: HostCode) -> (Net, Session, Receiver<Event>) {
     start(|net, on| {
         net.host(
             HostOptions {
+                badge: Badge { sign: 1, color: 1 },
+                look: 0,
                 name: "host".into(),
                 server: "Relay test".into(),
                 rooms: vec![],
@@ -65,6 +68,7 @@ fn join_by_code() {
     let (_gn, _gs, grx) = start(|net, on| {
         net.join(
             JoinOptions {
+                badge: Badge { sign: 1, color: 1 },
                 name: "dan".into(),
                 target: Target::Code(code),
             },
@@ -110,6 +114,7 @@ fn an_unused_code_finds_nobody() {
     let (_n, _s, rx) = start(|net, on| {
         net.join(
             JoinOptions {
+                badge: Badge { sign: 1, color: 1 },
                 name: "dan".into(),
                 target: Target::Code(free_code()),
             },
@@ -130,6 +135,7 @@ fn a_saved_host_is_found_without_a_code() {
     let (_n, _s, rx) = start(|net, on| {
         net.join(
             JoinOptions {
+                badge: Badge { sign: 1, color: 1 },
                 name: "dan".into(),
                 target: Target::Saved {
                     host: id,

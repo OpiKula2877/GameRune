@@ -6,6 +6,13 @@ const SQUAD: RoomId = 1;
 const QUIET: RoomId = 2;
 const TWO: RoomId = 3;
 
+fn plain(text: &str) -> Body {
+    Body::Plain(gamerune_proto::say::Said {
+        n: 1,
+        say: gamerune_proto::say::Say::text(text),
+    })
+}
+
 #[test]
 fn a_stranger_waits_and_learns_nothing_before_being_let_in() {
     let mut w = World::new();
@@ -52,7 +59,7 @@ fn a_waiting_stranger_can_do_nothing() {
         dan,
         ClientMsg::Text {
             room: LOBBY,
-            body: Body::Plain("hi".into()),
+            body: plain("hi"),
         },
     );
     assert_eq!(*w.state(), before);
@@ -264,7 +271,7 @@ fn text_reaches_only_the_room() {
         eva,
         ClientMsg::Text {
             room: SQUAD,
-            body: Body::Plain("boo".into()),
+            body: plain("boo"),
         },
     );
     assert_eq!(w.texts_of(dan).len(), 1);
@@ -278,7 +285,7 @@ fn empty_and_oversized_text_is_dropped() {
             w.host,
             ClientMsg::Text {
                 room: LOBBY,
-                body: Body::Plain(text.into()),
+                body: plain(text),
             },
         );
     }

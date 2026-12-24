@@ -40,6 +40,7 @@ fn lists_and_settings_are_remembered() {
         name: "Řádní hoši".into(),
         relay: None,
         last_seen_ms: 5,
+        look: 2,
     }];
     s.save("servers", &servers).unwrap();
     servers[0].last_seen_ms = 6;

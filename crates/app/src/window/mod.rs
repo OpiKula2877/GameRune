@@ -1,5 +1,7 @@
-//! The window: which page is open, the tabs above it, and the dialogs.
+//! The window: which page is open, and the dialogs above it.
 
+mod chat;
+mod frame;
 mod inside;
 mod options;
 mod start;
@@ -7,8 +9,8 @@ mod start;
 use std::sync::mpsc::Receiver;
 
 use eframe::egui::{
-    self, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Modal, Panel, RichText, Ui,
-    UserAttentionType, ViewportCommand, vec2,
+    self, Color32, Context, Frame, Id, Key, Margin, Modal, RichText, Ui, UserAttentionType,
+    ViewportCommand,
 };
 use gamerune_audio::engine::{Devices, devices};
 use gamerune_net::Phase;
@@ -16,6 +18,7 @@ use gamerune_proto::{
     PeerId,
     code::{CodeEntry, WordTable},
     msg::{RoomId, RoomMode},
+    say::{Mark, Say},
 };
 
 use crate::{
@@ -23,7 +26,7 @@ use crate::{
     keys::Key as TalkKey,
     text::Text,
     theme::*,
-    widgets::{Kind, button, clip},
+    widgets::{Kind, button, plated},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +48,13 @@ enum Dialog {
         mode: RoomMode,
         fresh: bool,
     },
+    Poll {
+        question: String,
+        options: Vec<String>,
+        fresh: bool,
+    },
+    /// One picture, as large as the window allows.
+    Picture(RoomId, Mark),
     CloseServer,
     Help,
 }
@@ -56,6 +66,7 @@ pub struct App {
     /// The name being written on the first start.
     name: String,
     message: String,
+    talk: chat::Talk,
     /// One line above the message field, until the next message.
     hint: Option<&'static str>,
     dialog: Option<Dialog>,
@@ -66,6 +77,9 @@ pub struct App {
     /// A text field had the focus in this frame.
     typing: bool,
     focus_code: bool,
+    focus_message: bool,
+    /// The same for the frame before.
+    was_typing: bool,
 }
 
 impl App {
@@ -76,6 +90,7 @@ impl App {
             entry: CodeEntry::new(WordTable::built_in()),
             name: String::new(),
             message: String::new(),
+            talk: chat::Talk::default(),
             hint: None,
             dialog: None,
             devices: Devices::default(),
@@ -84,6 +99,8 @@ impl App {
             copied_at: f64::NEG_INFINITY,
             typing: false,
             focus_code: true,
+            focus_message: false,
+            was_typing: false,
         }
     }
 
@@ -102,11 +119,8 @@ impl App {
             let kind = UserAttentionType::Informational;
             ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(kind));
         }
-        if let Some(text) = self.core.give_back.take() {
-            if self.message.is_empty() {
-                self.message = text;
-            }
-            self.hint = Some(self.text().not_sent);
+        if let Some(say) = self.core.give_back.take() {
+            self.give_back(say);
         }
         if let Some(found) = self
             .finding_devices
@@ -126,8 +140,33 @@ impl App {
         }
     }
 
+    fn give_back(&mut self, say: Say) {
+        // Reactions and votes are quicker to repeat than to explain.
+        self.hint = Some(self.text().not_sent);
+        match say {
+            Say::Text { text, covered, .. } if self.message.is_empty() => {
+                self.message = if covered {
+                    format!("/hide {text}")
+                } else {
+                    text
+                };
+            }
+            Say::Picture {
+                jpeg,
+                width,
+                height,
+            } => self.talk.attach(crate::picture::Ready {
+                jpeg,
+                width,
+                height,
+            }),
+            _ => {}
+        }
+    }
+
     fn call_ended(&mut self) {
         self.message.clear();
+        self.talk = chat::Talk::default();
         self.hint = None;
         self.dialog = None;
         if self.page == Page::Call {
@@ -171,11 +210,10 @@ impl App {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
-        self.typing = false;
+        self.was_typing = std::mem::take(&mut self.typing);
         if self.core.settings.name.is_empty() {
             self.first_start(ui);
         } else {
-            self.top(ui);
             match self.page {
                 Page::Start => self.start_page(ui),
                 Page::Saved(host) => self.saved_page(ui, host),
@@ -185,6 +223,7 @@ impl App {
             }
             self.dialogs(ui.ctx());
         }
+        frame::edges(ui);
         let typing = self.typing && ui.input(|i| i.focused);
         self.core.voice.change(|s| s.typing = typing);
         self.keep_meters_moving(ui.ctx());
@@ -202,90 +241,6 @@ impl App {
         }
     }
 
-    fn top(&mut self, ui: &mut Ui) {
-        let t = self.text();
-        let frame = Frame::new().fill(BASALT).inner_margin(Margin {
-            left: 20,
-            right: 14,
-            top: 8,
-            bottom: 0,
-        });
-        Panel::top("tabs")
-            .exact_size(50.0)
-            .frame(frame)
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new("GameRune").font(bold(17.0)).color(CHALK));
-                    ui.add_space(18.0);
-                    let right = self.top_right_width(ui);
-                    let mut left = ui.available_width() - right;
-
-                    let mut go = None;
-                    let start_width = tab_width(ui, t.join_or_host);
-                    left -= start_width;
-                    let mut offer = |ui: &mut Ui, page, title: &str| {
-                        if left < 90.0 {
-                            return;
-                        }
-                        let width = tab_width(ui, title).min(left).min(220.0);
-                        left -= width + 4.0;
-                        if tab(ui, title, width, self.page == page) {
-                            go = Some(page);
-                        }
-                    };
-                    let mut here = None;
-                    if let Some(call) = &self.core.call {
-                        here = call.state.as_ref().map(|s| s.host);
-                        offer(ui, Page::Call, call.title());
-                    }
-                    for s in self.core.servers.iter().filter(|s| Some(s.host) != here) {
-                        offer(ui, Page::Saved(s.host), &s.name);
-                    }
-                    if tab(ui, t.join_or_host, start_width, self.page == Page::Start) {
-                        go = Some(Page::Start);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if tab(
-                            ui,
-                            t.settings,
-                            tab_width(ui, t.settings),
-                            self.page == Page::Settings,
-                        ) {
-                            go = Some(Page::Settings);
-                        }
-                        self.invite(ui);
-                    });
-                    if let Some(page) = go {
-                        self.open(page);
-                    }
-                });
-            });
-    }
-
-    fn top_right_width(&self, ui: &Ui) -> f32 {
-        let code = self.core.call.as_ref().and_then(|c| c.code.as_ref());
-        let invite = code.map_or(0.0, |c| 90.0 + 11.0 * c.to_string().len() as f32 + 40.0);
-        tab_width(ui, self.text().settings) + invite
-    }
-
-    /// The code of the server we host, ready to be passed on.
-    fn invite(&mut self, ui: &mut Ui) {
-        let code = self.core.call.as_ref().and_then(|c| c.code.as_ref());
-        let Some(code) = code.map(ToString::to_string) else {
-            return;
-        };
-        let t = self.text();
-        ui.add_space(6.0);
-        let copied = ui.input(|i| i.time) - self.copied_at < 2.0;
-        let label = if copied { t.copied } else { t.copy_code };
-        if button(ui, label, Kind::Quiet).clicked() {
-            self.copy(ui.ctx(), code.clone());
-        }
-        ui.label(RichText::new(code).font(mono(17.0)).color(CHALK));
-    }
-
     fn copy(&mut self, ctx: &Context, code: String) {
         ctx.copy_text(code);
         self.copied_at = ctx.input(|i| i.time);
@@ -296,22 +251,32 @@ impl App {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let frame = Frame::window(&ctx.style_of(egui::Theme::Dark)).inner_margin(24.0);
         let response = Modal::new(Id::unique("dialog"))
-            .frame(frame)
+            .frame(Frame::NONE)
             .backdrop_color(Color32::from_black_alpha(130))
             .show(ctx, |ui| {
-                ui.set_width(400.0);
-                match &mut dialog {
-                    Dialog::Room {
-                        id,
-                        name,
-                        mode,
-                        fresh,
-                    } => self.room_dialog(ui, *id, name, mode, fresh),
-                    Dialog::CloseServer => self.close_dialog(ui),
-                    Dialog::Help => self.help_dialog(ui),
-                }
+                plated(ui, SLATE, Margin::same(24), |ui| {
+                    if !matches!(dialog, Dialog::Picture(..)) {
+                        ui.set_width(400.0);
+                    }
+                    match &mut dialog {
+                        Dialog::Room {
+                            id,
+                            name,
+                            mode,
+                            fresh,
+                        } => self.room_dialog(ui, *id, name, mode, fresh),
+                        Dialog::Poll {
+                            question,
+                            options,
+                            fresh,
+                        } => self.poll_dialog(ui, question, options, fresh),
+                        Dialog::Picture(room, mark) => self.picture_dialog(ui, *room, *mark),
+                        Dialog::CloseServer => self.close_dialog(ui),
+                        Dialog::Help => self.help_dialog(ui),
+                    }
+                })
+                .inner
             });
         if !response.inner && !response.should_close() {
             self.dialog = Some(dialog);
@@ -347,56 +312,17 @@ fn small(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(body(SMALL)).color(LICHEN));
 }
 
-const TAB_PAD: f32 = 16.0;
-
-fn tab_width(ui: &Ui, text: &str) -> f32 {
-    clip(ui, text, bold(15.0), CHALK, 1000.0).size().x + 2.0 * TAB_PAD + 1.0
-}
-
-/// Tabs stand on the page they open, like cards.
-fn tab(ui: &mut Ui, text: &str, width: f32, open: bool) -> bool {
-    let size = vec2(width, 42.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, open, text));
-    let lit = response.hovered() || response.has_focus();
-    let color = if open || lit { CHALK } else { LICHEN };
-    let font = if open { bold(15.0) } else { body(15.0) };
-    let galley = clip(ui, text, font, color, width - 2.0 * TAB_PAD);
-    let top = CornerRadius {
-        nw: 8,
-        ne: 8,
-        sw: 0,
-        se: 0,
-    };
-    let painter = ui.painter();
-    if open {
-        painter.rect_filled(rect, top, SLATE);
-    }
-    if response.has_focus() {
-        let stroke = egui::Stroke::new(2.0, AMBER);
-        painter.rect_stroke(rect.shrink(1.0), top, stroke, egui::StrokeKind::Inside);
-    }
-    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-}
-
 /// A strip above the page that says what is wrong and what helps.
 fn strip(ui: &mut Ui, text: &str, action: Option<&str>) -> bool {
-    Frame::new()
-        .fill(SLATE)
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(14, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(text).font(body(14.5)).color(CHALK));
-                action.is_some_and(|a| button(ui, a, Kind::Quiet).clicked())
-            })
-            .inner
+    plated(ui, SLATE, Margin::symmetric(14, 8), |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(text).font(body(14.5)).color(CHALK));
+            action.is_some_and(|a| button(ui, a, Kind::Quiet).clicked())
         })
         .inner
+    })
+    .inner
 }
 
 fn pressed_enter(ui: &Ui, response: &egui::Response) -> bool {

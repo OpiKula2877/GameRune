@@ -8,6 +8,7 @@ use crate::{
     msg::*,
     random_bytes,
     sas::{self, SasInput},
+    say::{Badge, Said, Say},
     seal::{self, Kind, KxKeys, RoomKey},
     voice::VoicePacket,
 };
@@ -30,7 +31,7 @@ pub enum MemberEvent {
         room: RoomId,
         from: PeerId,
         at_ms: u64,
-        text: String,
+        said: Said,
     },
     /// A message arrived that this device has no key for.
     Unreadable {
@@ -78,6 +79,7 @@ pub struct Member {
     host: PeerId,
     code: Option<Code>,
     name: String,
+    badge: Option<Badge>,
     kx: KxKeys,
     nonce: [u8; 32],
     state: Option<Snapshot>,
@@ -98,6 +100,7 @@ impl Member {
             host,
             code,
             name: name.into(),
+            badge: None,
             nonce: random_bytes(),
             state: None,
             wanted: LOBBY,
@@ -111,6 +114,12 @@ impl Member {
 
     pub fn id(&self) -> PeerId {
         self.device.public()
+    }
+
+    /// Sent now and after every new connection.
+    pub fn wear(&mut self, badge: Badge) -> ClientMsg {
+        self.badge = Some(badge);
+        ClientMsg::Badge(badge)
     }
 
     /// The first message of every connection. Starts a new session.
@@ -145,6 +154,7 @@ impl Member {
             }
             HostMsg::Admitted => {
                 let mut out = vec![Event(MemberEvent::Admitted)];
+                out.extend(self.badge.map(|b| Send(ClientMsg::Badge(b))));
                 if self.wanted != LOBBY {
                     out.push(Send(ClientMsg::Join(self.wanted)));
                 }
@@ -164,11 +174,11 @@ impl Member {
                 body,
             } => {
                 let event = match self.read(room, from, body) {
-                    Some(text) => MemberEvent::Text {
+                    Some(said) => MemberEvent::Text {
                         room,
                         from,
                         at_ms,
-                        text,
+                        said,
                     },
                     None => MemberEvent::Unreadable { room, from },
                 };
@@ -193,6 +203,12 @@ impl Member {
     /// A message for the current room. `None` while a private room has no key
     /// for exactly the people who are in it.
     pub fn text(&mut self, text: &str) -> Option<ClientMsg> {
+        self.say(Say::text(text))
+    }
+
+    pub fn say(&mut self, say: Say) -> Option<ClientMsg> {
+        let n = u64::from_le_bytes(random_bytes::<32>()[..8].try_into().ok()?);
+        let said = Said { n, say };
         let room = self.open_channel()?;
         let body = if room.1 == RoomMode::Private {
             let me = self.id();
@@ -200,7 +216,7 @@ impl Member {
             let key_id = key.id;
             let count = self.text_count;
             let key = self.keys.current.as_mut()?;
-            let bytes = key.seal(me, Kind::Text, room.0, count, text.as_bytes());
+            let bytes = key.seal(me, Kind::Text, room.0, count, &encode(&said));
             self.text_count += 1;
             Body::Sealed {
                 key_id,
@@ -208,7 +224,7 @@ impl Member {
                 bytes,
             }
         } else {
-            Body::Plain(text.into())
+            Body::Plain(said)
         };
         Some(ClientMsg::Text { room: room.0, body })
     }
@@ -336,12 +352,12 @@ impl Member {
         Some(())
     }
 
-    fn read(&mut self, room: RoomId, from: PeerId, body: Body) -> Option<String> {
+    fn read(&mut self, room: RoomId, from: PeerId, body: Body) -> Option<Said> {
         let (here, mode) = self.open_channel()?;
         if room != here {
             return None;
         }
-        match (mode, body) {
+        let said = match (mode, body) {
             (
                 RoomMode::Private,
                 Body::Sealed {
@@ -352,10 +368,11 @@ impl Member {
             ) => {
                 let key = self.keys.by_id(key_id)?;
                 let text = key.open(from, Kind::Text, room, count, &bytes)?;
-                String::from_utf8(text).ok()
+                decode(&text)?
             }
-            (RoomMode::Voice | RoomMode::Silent, Body::Plain(text)) => Some(text),
-            _ => None,
-        }
+            (RoomMode::Voice | RoomMode::Silent, Body::Plain(said)) => said,
+            _ => return None,
+        };
+        said.say.is_fine().then_some(said)
     }
 }

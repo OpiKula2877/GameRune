@@ -4,10 +4,13 @@ use iroh_base::Signature;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::PeerId;
+use crate::{
+    PeerId,
+    say::{Badge, MAX_PICTURE, Said},
+};
 
-pub const VERSION: u16 = 1;
-pub const MAX_MESSAGE: usize = 64 * 1024;
+pub const VERSION: u16 = 2;
+pub const MAX_MESSAGE: usize = MAX_PICTURE + 16 * 1024;
 pub const MAX_NAME: usize = 24;
 pub const MAX_TEXT: usize = 2000;
 
@@ -50,11 +53,14 @@ pub struct Peer {
     pub muted: bool,
     pub deafened: bool,
     pub kx: KxCard,
+    pub badge: Badge,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub server: String,
+    /// The scenery the host chose, as a number from the app's own list.
+    pub look: u8,
     pub host: PeerId,
     pub rooms: Vec<Room>,
     pub peers: Vec<Peer>,
@@ -84,7 +90,7 @@ pub struct Knock {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Body {
-    Plain(String),
+    Plain(Said),
     Sealed {
         key_id: u32,
         count: u64,
@@ -147,6 +153,8 @@ pub enum ClientMsg {
     Admit(PeerId),
     Decline(PeerId),
     Remove(PeerId),
+    Badge(Badge),
+    Look(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

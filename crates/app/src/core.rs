@@ -15,10 +15,16 @@ use gamerune_net::{
     Command, End, Event, HostCode, HostOptions, JoinOptions, Net, Phase, Session, Target,
     store::{SavedFriend, SavedServer, Store},
 };
-use gamerune_proto::{PeerId, SecretKey, code::Code, msg::*};
+use gamerune_proto::{
+    PeerId, SecretKey,
+    code::Code,
+    msg::*,
+    random_bytes,
+    say::{Badge, Mark, Say},
+};
 
 use crate::{
-    call::{Call, Effect},
+    call::{Call, Effect, What},
     keys::Keys,
     settings::Settings,
     voice::Voice,
@@ -55,6 +61,17 @@ pub struct Ended {
     pub code: Option<Code>,
 }
 
+/// Every side is equally likely, so the last incomplete round is thrown again.
+pub fn roll(sides: u16, mut random: impl FnMut() -> u16) -> u16 {
+    let fair = u16::MAX - u16::MAX % sides;
+    loop {
+        let n = random();
+        if n < fair {
+            return n % sides + 1;
+        }
+    }
+}
+
 pub struct Core {
     store: Store,
     pub settings: Settings,
@@ -66,8 +83,8 @@ pub struct Core {
     pub not_saved: bool,
     /// Someone new is at the door. The window clears it.
     pub attention: bool,
-    /// Text that could not be sent. The window takes it.
-    pub give_back: Option<String>,
+    /// Something that could not be sent. The window takes it.
+    pub give_back: Option<Say>,
     pub voice: Voice,
     keys: Option<Keys>,
     session: Option<Session>,
@@ -142,6 +159,8 @@ impl Core {
         };
         let options = HostOptions {
             name: self.settings.name.clone(),
+            badge: self.badge(),
+            look: self.settings.look,
             server: self.settings.server_name(),
             rooms: self.settings.server_rooms(),
             code: (self.wiring.code)(code),
@@ -169,6 +188,7 @@ impl Core {
     fn join(&mut self, target: Target, label: String) {
         let options = JoinOptions {
             name: self.settings.name.clone(),
+            badge: self.badge(),
             target: (self.wiring.target)(target),
         };
         self.start(false, label, |net, on_event| net.join(options, on_event));
@@ -308,7 +328,12 @@ impl Core {
 
     fn carry_out(&mut self, effect: Effect) {
         match effect {
-            Effect::SaveServer { host, name, relay } => {
+            Effect::SaveServer {
+                host,
+                name,
+                relay,
+                look,
+            } => {
                 self.servers.retain(|s| s.host != host);
                 let last_seen_ms = chrono::Utc::now().timestamp_millis().unsigned_abs();
                 let server = SavedServer {
@@ -316,6 +341,7 @@ impl Core {
                     name,
                     relay,
                     last_seen_ms,
+                    look,
                 };
                 self.servers.insert(0, server);
                 self.saved(self.store.save("servers", &self.servers));
@@ -326,7 +352,7 @@ impl Core {
                 self.save_settings();
             }
             Effect::Attention => self.attention = true,
-            Effect::GiveBack(text) => self.give_back = Some(text),
+            Effect::GiveBack(say) => self.give_back = Some(say),
         }
     }
 
@@ -411,8 +437,59 @@ impl Core {
         self.send(Command::Join(room));
     }
 
-    pub fn say(&mut self, text: String) {
-        self.send(Command::Text(text));
+    pub fn say(&self, say: Say) {
+        self.send(Command::Say(say));
+    }
+
+    /// Sides are at least 2.
+    pub fn roll(&self, sides: u16) {
+        let value = roll(sides, || u16::from_le_bytes(random_bytes()));
+        self.say(Say::Roll { sides, value });
+    }
+
+    /// Gives a reaction, or takes it back.
+    pub fn react(&self, room: RoomId, to: Mark, face: u8) {
+        let Some(call) = &self.call else { return };
+        let Some(line) = call.line(room, to) else {
+            return;
+        };
+        let mine = |(f, who): &(u8, Vec<PeerId>)| *f == face && who.contains(&call.me);
+        let on = !line.faces.iter().any(mine);
+        self.say(Say::React { to, face, on });
+    }
+
+    /// Votes, or takes the vote back when it is the same again.
+    pub fn vote(&self, room: RoomId, to: Mark, option: u8) {
+        let Some(call) = &self.call else { return };
+        if let Some(What::Poll { votes, .. }) = call.line(room, to).map(|l| &l.what) {
+            let option = (votes.get(&call.me) != Some(&option)).then_some(option);
+            self.say(Say::Vote { to, option });
+        }
+    }
+
+    pub fn badge(&self) -> Badge {
+        let own = || Badge::of(self.device.public());
+        self.settings.badge.unwrap_or_else(own)
+    }
+
+    pub fn wear(&mut self, badge: Badge) {
+        self.settings.badge = Some(badge);
+        self.save_settings();
+        self.send(Command::Badge(badge));
+    }
+
+    /// The scenery of the server we are in, or of our own.
+    pub fn look(&self) -> u8 {
+        let state = self.call.as_ref().and_then(|c| c.state.as_ref());
+        state.map_or(self.settings.look, |s| s.look)
+    }
+
+    pub fn set_look(&mut self, look: u8) {
+        self.settings.look = look;
+        self.save_settings();
+        if self.call.as_ref().is_some_and(|c| c.hosting) {
+            self.send(Command::Look(look));
+        }
     }
 
     /// Finds a room by its name or how the name starts, in any letter case.

@@ -7,6 +7,7 @@ use gamerune_proto::{
     code::Code,
     member::{Heard, MemberEvent},
     msg::{Refusal, RoomId, RoomMode},
+    say::{Badge, Say},
 };
 use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr, endpoint::presets};
 use tokio::{
@@ -63,14 +64,17 @@ pub enum Event {
         direct: bool,
         rtt_ms: u32,
     },
-    /// The private room has no key yet. Holds the text, so it is not lost.
-    NotSent(String),
+    /// The private room has no key yet. Holds what was said, so it is not lost.
+    NotSent(Say),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Join(RoomId),
-    Text(String),
+    Say(Say),
+    Badge(Badge),
+    /// Only the host decides this.
+    Look(u8),
     CreateRoom {
         name: String,
         mode: RoomMode,
@@ -106,6 +110,8 @@ pub enum HostCode {
 
 pub struct HostOptions {
     pub name: String,
+    pub badge: Badge,
+    pub look: u8,
     pub server: String,
     pub rooms: Vec<(String, RoomMode)>,
     pub code: HostCode,
@@ -123,6 +129,7 @@ pub enum Target {
 
 pub struct JoinOptions {
     pub name: String,
+    pub badge: Badge,
     pub target: Target,
 }
 

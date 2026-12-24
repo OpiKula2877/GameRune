@@ -1,21 +1,114 @@
 //! What the window knows about the server it is in.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
 
 use gamerune_net::{Event, Phase};
-use gamerune_proto::{PeerId, code::Code, member::MemberEvent, msg::*};
+use gamerune_proto::{
+    PeerId,
+    code::Code,
+    member::MemberEvent,
+    msg::*,
+    say::{Badge, Mark, Said, Say},
+};
 
 /// Messages kept for each room.
 pub const MAX_LINES: usize = 500;
+/// Bytes of pictures kept for the whole call. The oldest go first.
+pub const MAX_PICTURES: usize = 48 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
+    pub n: u64,
     pub from: PeerId,
-    /// The name at that time, because people leave.
+    /// The name and badge at that time, because people leave.
     pub name: String,
+    pub badge: Badge,
     pub at_ms: u64,
-    /// `None` if this device has no key for it.
-    pub text: Option<String>,
+    pub what: What,
+    /// Reactions in the order they first came, and who gave them.
+    pub faces: Vec<(u8, Vec<PeerId>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    Text {
+        text: String,
+        reply: Option<Quote>,
+        covered: bool,
+    },
+    Picture {
+        jpeg: Arc<[u8]>,
+        width: u16,
+        height: u16,
+    },
+    Poll {
+        question: String,
+        options: Vec<String>,
+        votes: HashMap<PeerId, u8>,
+    },
+    Roll {
+        sides: u16,
+        value: u16,
+    },
+    /// This device has no key for it.
+    Unreadable,
+}
+
+/// The message that a reply answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote {
+    pub name: String,
+    pub badge: Badge,
+    pub gist: Gist,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gist {
+    Words(String),
+    Picture,
+    Covered,
+}
+
+impl Line {
+    pub fn mark(&self) -> Mark {
+        Mark {
+            from: self.from,
+            n: self.n,
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match &self.what {
+            What::Text { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn quote(&self) -> Quote {
+        let gist = match &self.what {
+            What::Text { covered: true, .. } => Gist::Covered,
+            What::Text { text, .. } => Gist::Words(text.clone()),
+            What::Picture { .. } => Gist::Picture,
+            What::Poll { question, .. } => Gist::Words(question.clone()),
+            What::Roll { sides, value } => Gist::Words(format!("{value} / {sides}")),
+            What::Unreadable => Gist::Words("?".into()),
+        };
+        Quote {
+            name: self.name.clone(),
+            badge: self.badge,
+            gist,
+        }
+    }
+
+    fn weight(&self) -> usize {
+        match &self.what {
+            What::Picture { jpeg, .. } => jpeg.len(),
+            _ => 0,
+        }
+    }
 }
 
 /// Something to do outside the call.
@@ -25,6 +118,7 @@ pub enum Effect {
         host: PeerId,
         name: String,
         relay: Option<gamerune_net::RelayUrl>,
+        look: u8,
     },
     SaveFriend {
         id: PeerId,
@@ -33,8 +127,8 @@ pub enum Effect {
     SaveRooms(Vec<(String, RoomMode)>),
     /// Someone is at the door.
     Attention,
-    /// Put this text back where it was written.
-    GiveBack(String),
+    /// Put this back where it was written.
+    GiveBack(Say),
 }
 
 pub struct Call {
@@ -54,7 +148,7 @@ pub struct Call {
     label: String,
     lines: HashMap<RoomId, VecDeque<Line>>,
     address: Option<(PeerId, Option<gamerune_net::RelayUrl>)>,
-    saved_name: Option<String>,
+    saved_name: Option<(String, u8)>,
     saved_rooms: Vec<(String, RoomMode)>,
     friends: HashMap<PeerId, String>,
 }
@@ -115,7 +209,7 @@ impl Call {
                 self.saved_name = None;
             }
             Event::Link { direct, rtt_ms } => self.link = Some((direct, rtt_ms)),
-            Event::NotSent(text) => return vec![Effect::GiveBack(text)],
+            Event::NotSent(say) => return vec![Effect::GiveBack(say)],
             // Goes straight to the speakers.
             Event::Voice(_) => {}
             Event::Member(event) => return self.member(event),
@@ -142,29 +236,140 @@ impl Call {
                 room,
                 from,
                 at_ms,
-                text,
-            } => self.add(room, from, at_ms, Some(text)),
+                said,
+            } => self.said(room, from, at_ms, said),
             MemberEvent::Unreadable { room, from } => {
                 let now = chrono::Utc::now().timestamp_millis();
-                self.add(room, from, now.unsigned_abs(), None);
+                self.add(room, from, 0, now.unsigned_abs(), What::Unreadable);
             }
             MemberEvent::State(state) => return self.update(state),
         }
         vec![]
     }
 
-    fn add(&mut self, room: RoomId, from: PeerId, at_ms: u64, text: Option<String>) {
+    pub fn line(&self, room: RoomId, mark: Mark) -> Option<&Line> {
+        self.lines(room).find(|l| l.mark() == mark)
+    }
+
+    fn line_mut(&mut self, room: RoomId, mark: Mark) -> Option<&mut Line> {
+        let lines = self.lines.get_mut(&room)?;
+        lines.iter_mut().find(|l| l.mark() == mark)
+    }
+
+    fn said(&mut self, room: RoomId, from: PeerId, at_ms: u64, said: Said) {
+        let what = match said.say {
+            Say::React { to, face, on } => return self.react(room, from, to, face, on),
+            Say::Vote { to, option } => return self.vote(room, from, to, option),
+            Say::Unsay(n) => {
+                if let Some(lines) = self.lines.get_mut(&room) {
+                    lines.retain(|l| l.mark() != Mark { from, n });
+                }
+                return;
+            }
+            Say::Text {
+                text,
+                reply,
+                covered,
+            } => What::Text {
+                text,
+                reply: reply.and_then(|m| Some(self.line(room, m)?.quote())),
+                covered,
+            },
+            Say::Picture {
+                jpeg,
+                width,
+                height,
+            } => What::Picture {
+                jpeg: jpeg.into(),
+                width,
+                height,
+            },
+            Say::Poll { question, options } => What::Poll {
+                question,
+                options,
+                votes: HashMap::new(),
+            },
+            Say::Roll { sides, value } => What::Roll { sides, value },
+        };
+        // Two messages with one mark would share their reactions.
+        if self.line(room, Mark { from, n: said.n }).is_none() {
+            self.add(room, from, said.n, at_ms, what);
+        }
+    }
+
+    fn react(&mut self, room: RoomId, from: PeerId, to: Mark, face: u8, on: bool) {
+        let Some(line) = self.line_mut(room, to) else {
+            return;
+        };
+        let found = line.faces.iter().position(|(f, _)| *f == face);
+        match found {
+            Some(at) => {
+                let who = &mut line.faces[at].1;
+                who.retain(|p| *p != from);
+                if on {
+                    who.push(from);
+                } else if who.is_empty() {
+                    line.faces.remove(at);
+                }
+            }
+            None if on => line.faces.push((face, vec![from])),
+            None => {}
+        }
+    }
+
+    fn vote(&mut self, room: RoomId, from: PeerId, to: Mark, option: Option<u8>) {
+        let Some(line) = self.line_mut(room, to) else {
+            return;
+        };
+        if let What::Poll { options, votes, .. } = &mut line.what {
+            match option {
+                Some(o) if usize::from(o) < options.len() => {
+                    votes.insert(from, o);
+                }
+                Some(_) => {}
+                None => {
+                    votes.remove(&from);
+                }
+            }
+        }
+    }
+
+    fn add(&mut self, room: RoomId, from: PeerId, n: u64, at_ms: u64, what: What) {
         let peer = self.state.as_ref().and_then(|s| s.peer(from));
-        let name = peer.map_or("?".into(), |p| p.name.clone());
         let lines = self.lines.entry(room).or_default();
         lines.push_back(Line {
+            n,
             from,
-            name,
+            name: peer.map_or("?".into(), |p| p.name.clone()),
+            badge: peer.map_or(Badge::of(from), |p| p.badge),
             at_ms,
-            text,
+            what,
+            faces: vec![],
         });
         if lines.len() > MAX_LINES {
             lines.pop_front();
+        }
+        self.drop_old_pictures();
+    }
+
+    fn drop_old_pictures(&mut self) {
+        loop {
+            let all = self.lines.values().flatten();
+            if all.map(Line::weight).sum::<usize>() <= MAX_PICTURES {
+                return;
+            }
+            let pictures = self
+                .lines
+                .iter()
+                .flat_map(|(room, lines)| lines.iter().map(move |l| (*room, l)));
+            let oldest = pictures
+                .filter(|(_, l)| l.weight() > 0)
+                .min_by_key(|(_, l)| l.at_ms)
+                .map(|(room, l)| (room, l.mark()));
+            let Some((room, mark)) = oldest else { return };
+            if let Some(lines) = self.lines.get_mut(&room) {
+                lines.retain(|l| l.mark() != mark);
+            }
         }
     }
 
@@ -186,13 +391,14 @@ impl Call {
                 }
             }
         } else if let Some((host, relay)) = &self.address
-            && self.saved_name.as_ref() != Some(&state.server)
+            && self.saved_name != Some((state.server.clone(), state.look))
         {
-            self.saved_name = Some(state.server.clone());
+            self.saved_name = Some((state.server.clone(), state.look));
             effects.push(Effect::SaveServer {
                 host: *host,
                 name: state.server.clone(),
                 relay: relay.clone(),
+                look: state.look,
             });
         }
         self.lines.retain(|id, _| state.room(*id).is_some());

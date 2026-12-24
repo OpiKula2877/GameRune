@@ -15,7 +15,7 @@ use gamerune_audio::{
     mixer::Mixer,
 };
 use gamerune_net::*;
-use gamerune_proto::{SecretKey, member::MemberEvent, msg::RoomMode};
+use gamerune_proto::{SecretKey, member::MemberEvent, msg::RoomMode, say::Badge};
 
 #[test]
 #[ignore = "measures time, so it needs a quiet computer"]
@@ -25,6 +25,8 @@ fn voice_arrives_quickly() {
     let (tx, heard) = channel();
     let host = host_net.host(
         HostOptions {
+            badge: Badge { sign: 1, color: 1 },
+            look: 0,
             name: "a".into(),
             server: "s".into(),
             rooms: vec![("Two".into(), RoomMode::Private)],
@@ -37,7 +39,11 @@ fn voice_arrives_quickly() {
     let target = Target::Address(host_net.local_addr().unwrap());
     let name = "b".into();
     let guest = guest_net.join(
-        JoinOptions { name, target },
+        JoinOptions {
+            name,
+            target,
+            badge: Badge { sign: 1, color: 1 },
+        },
         Box::new(move |e| drop(tx.send(e))),
     );
     let until = |wanted: &dyn Fn(&Event) -> bool| {

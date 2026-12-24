@@ -11,6 +11,7 @@ use gamerune::{
     theme, win,
     window::App,
 };
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const TITLE: &str = "GameRune";
 
@@ -26,7 +27,7 @@ impl eframe::App for Window {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        theme::BASALT.to_normalized_gamma_f32()
+        theme::FLOOR.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -70,6 +71,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         viewport: ViewportBuilder::default()
             .with_title(TITLE)
             .with_icon(icon())
+            // We draw our own title bar, see window/frame.rs.
+            .with_decorations(false)
             .with_inner_size([1120.0, 700.0])
             .with_min_inner_size([860.0, 540.0]),
         centered: true,
@@ -80,6 +83,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx, win::wants_stillness());
+            if let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) {
+                let edge = theme::RAISED;
+                win::dress(window.hwnd.get(), [edge.r(), edge.g(), edge.b()]);
+            }
             let ctx = cc.egui_ctx.clone();
             let wake = move |within: Duration| ctx.request_repaint_after(within);
             let core = Core::open(&data, Wiring::real(), wake)?;

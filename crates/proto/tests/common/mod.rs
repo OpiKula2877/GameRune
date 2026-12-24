@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
-use gamerune_proto::{PeerId, SecretKey, code::Code, hub::Hub, member::*, msg::*};
+use gamerune_proto::{PeerId, SecretKey, code::Code, hub::Hub, member::*, msg::*, say::Say};
 
 pub struct World {
     pub hub: Hub,
@@ -143,7 +143,10 @@ impl World {
         self.events_of(peer)
             .into_iter()
             .filter_map(|e| match e {
-                MemberEvent::Text { text, .. } => Some(text),
+                MemberEvent::Text { said, .. } => match said.say {
+                    Say::Text { text, .. } => Some(text),
+                    _ => None,
+                },
                 _ => None,
             })
             .collect()

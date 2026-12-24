@@ -17,19 +17,31 @@ eframe = { version = "0.38.1", default-features = false, features = [
 ] }
 # Both people must see the same pictures, so they come with the app.
 epaint_default_fonts = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
-gamerune-audio = { version = "0.1.0", path = "../audio" }
-gamerune-net = { version = "0.1.0", path = "../net" }
-gamerune-proto = { version = "0.1.0", path = "../proto" }
+gamerune-audio = { version = "0.2.0", path = "../audio" }
+gamerune-net = { version = "0.2.0", path = "../net" }
+gamerune-proto = { version = "0.2.0", path = "../proto" }
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "jpeg",
+    "png",
+    "webp",
+] }
 iroh = "1.7.0"
+raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
@@ -40,7 +52,6 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["wgpu"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
 tempfile = "3"
 
 [package.metadata.packager]

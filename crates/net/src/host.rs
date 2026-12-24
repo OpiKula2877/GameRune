@@ -80,8 +80,10 @@ pub async fn run(
     };
 
     let me = endpoint.id();
-    let hub = Hub::new(me, &options.server, &options.rooms, options.trusted);
-    let member = Member::new(endpoint.secret_key().clone(), me, None, &options.name);
+    let mut hub = Hub::new(me, &options.server, &options.rooms, options.trusted);
+    hub.set_look(options.look);
+    let mut member = Member::new(endpoint.secret_key().clone(), me, None, &options.name);
+    member.wear(options.badge);
     let (tx, inbox) = channel(256);
     let mut host = Host {
         hub,

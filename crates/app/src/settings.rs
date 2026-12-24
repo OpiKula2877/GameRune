@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gamerune_audio::engine::Choice;
-use gamerune_proto::{PeerId, msg::RoomMode};
+use gamerune_proto::{PeerId, msg::RoomMode, say::Badge};
 use serde::{Deserialize, Serialize};
 
 use crate::{keys::Key, text::Lang, voice::TalkMode};
@@ -13,6 +13,8 @@ use crate::{keys::Key, text::Lang, voice::TalkMode};
 pub struct Settings {
     /// Empty until the first start asks for it.
     pub name: String,
+    /// `None` until one is chosen. Then it follows from the device key.
+    pub badge: Option<Badge>,
     pub lang: Lang,
     /// Sound devices. `None` follows the Windows default.
     pub input: Option<String>,
@@ -24,6 +26,8 @@ pub struct Settings {
     pub volumes: HashMap<PeerId, f32>,
     /// Our own server. An empty name and no rooms mean the defaults.
     pub server: String,
+    /// Its scenery.
+    pub look: u8,
     pub rooms: Vec<(String, RoomMode)>,
 }
 
@@ -31,6 +35,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             name: String::new(),
+            badge: None,
             lang: Lang::En,
             input: None,
             output: None,
@@ -39,6 +44,7 @@ impl Default for Settings {
             denoise: true,
             volumes: HashMap::new(),
             server: String::new(),
+            look: 0,
             rooms: vec![],
         }
     }

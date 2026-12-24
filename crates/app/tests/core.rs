@@ -99,7 +99,7 @@ fn a_message_that_was_not_sent_can_be_sent_again() {
     });
     let go = host.room_named("just").expect("found by how it starts");
     host.go(go);
-    host.say("jen test".into());
+    host.say(gamerune_proto::say::Say::text("jen test"));
     until(&mut [&mut host], "the message", |c| {
         c[0].call.as_ref().unwrap().lines(go).count() == 1
     });

@@ -11,7 +11,10 @@ use gamerune_proto::{
     SecretKey,
     member::{Heard, MemberEvent},
     msg::*,
+    say::{Badge, Say},
 };
+
+const BADGE: Badge = Badge { sign: 1, color: 1 };
 
 const SQUAD: RoomId = 1;
 const TWO: RoomId = 2;
@@ -32,6 +35,8 @@ impl App {
         Self::start(n, |net, on_event| {
             net.host(
                 HostOptions {
+                    badge: BADGE,
+                    look: 0,
                     name: "host".into(),
                     server: "Friday squad".into(),
                     rooms: vec![
@@ -54,6 +59,7 @@ impl App {
         Self::start(n, |net, on_event| {
             net.join(
                 JoinOptions {
+                    badge: BADGE,
                     name: format!("p{n}"),
                     target: Target::Address(addr),
                 },
@@ -133,7 +139,7 @@ impl App {
     fn until_text(&mut self, text: &str) {
         self.until(
             text,
-            |e| matches!(e, Event::Member(MemberEvent::Text { text: t, .. }) if t == text),
+            |e| matches!(e, Event::Member(MemberEvent::Text { said, .. }) if said.say == Say::text(text)),
         );
     }
 
@@ -165,9 +171,9 @@ fn a_stranger_knocks_enters_and_talks() {
 
     dan.enter(SQUAD, 2);
     host.enter(SQUAD, 1);
-    dan.send(Command::Text("jdem na to?".into()));
+    dan.send(Command::Say(Say::text("jdem na to?")));
     host.until_text("jdem na to?");
-    host.send(Command::Text("jasně".into()));
+    host.send(Command::Say(Say::text("jasně")));
     dan.until_text("jasně");
 
     assert_eq!(host.hears(&dan, b"from dan").from, device(2).public());
@@ -188,10 +194,10 @@ fn private_rooms_work_without_the_host() {
     });
     // The key follows the room list by one round trip.
     std::thread::sleep(Duration::from_millis(300));
-    dan.send(Command::Text("jen my dva".into()));
+    dan.send(Command::Say(Say::text("jen my dva")));
     eva.until_text("jen my dva");
     assert_eq!(eva.hears(&dan, b"quiet word").opus, b"quiet word");
-    host.send(Command::Text("done".into()));
+    host.send(Command::Say(Say::text("done")));
     host.until_text("done");
     assert!(!host.seen.iter().any(|e| matches!(e, Event::Voice(_))));
 }
@@ -261,7 +267,7 @@ fn a_cut_connection_returns_to_the_same_room() {
         s.room_of(device(2).public()).is_some_and(|r| r.id == SQUAD)
     });
     host.enter(SQUAD, 1);
-    dan.send(Command::Text("zpátky".into()));
+    dan.send(Command::Say(Say::text("zpátky")));
     host.until_text("zpátky");
 }
 
@@ -286,6 +292,8 @@ fn hosting_can_start_again_after_leaving() {
     host.events = events;
     host.session = Some(host.net.host(
         HostOptions {
+            badge: BADGE,
+            look: 0,
             name: "host".into(),
             server: "Again".into(),
             rooms: vec![],

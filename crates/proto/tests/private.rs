@@ -271,7 +271,10 @@ fn a_plain_message_in_a_private_room_is_flagged() {
         room: TWO,
         from: dan,
         at_ms: 0,
-        body: Body::Plain("not from dan".into()),
+        body: Body::Plain(gamerune_proto::say::Said {
+            n: 1,
+            say: gamerune_proto::say::Say::text("not from dan"),
+        }),
     };
     w.deliver(vec![(eva, msg)]);
     assert!(w.texts_of(eva).is_empty());

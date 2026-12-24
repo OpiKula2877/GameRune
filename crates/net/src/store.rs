@@ -16,6 +16,9 @@ pub struct SavedServer {
     pub name: String,
     pub relay: Option<RelayUrl>,
     pub last_seen_ms: u64,
+    /// Its scenery when we were last there.
+    #[serde(default)]
+    pub look: u8,
 }
 
 /// A device we let in. It may enter again without asking.

@@ -1,8 +1,11 @@
 //! GameRune's window and its Windows-specific parts.
 
 pub mod call;
+pub mod carve;
 pub mod core;
 pub mod keys;
+pub mod picture;
+pub mod scene;
 pub mod settings;
 pub mod slash;
 pub mod symbols;

@@ -8,6 +8,7 @@ use crate::{
     msg::*,
     random_bytes,
     sas::{self, SasInput},
+    say::{Badge, MAX_PICTURE, Say},
     voice::VoicePacket,
 };
 
@@ -16,6 +17,9 @@ pub const MAX_WAITING: usize = 5;
 pub const MAX_ROOMS: usize = 20;
 const DECLINED_FOR_MS: u64 = 30_000;
 const KNOCKS_PER_MINUTE: usize = 10;
+/// Messages above this size, such as pictures, are limited in number.
+const HEAVY: usize = 16 * 1024;
+const HEAVY_PER_10_S: usize = 5;
 
 pub type Out = Vec<(PeerId, HostMsg)>;
 
@@ -37,6 +41,7 @@ pub struct Hub {
     strangers: Vec<Stranger>,
     declined: HashMap<PeerId, u64>,
     knocks: VecDeque<u64>,
+    heavy: HashMap<PeerId, VecDeque<u64>>,
 }
 
 impl Hub {
@@ -49,6 +54,7 @@ impl Hub {
         let mut hub = Self {
             state: Snapshot {
                 server: clean_name(server).unwrap_or_else(|| "GameRune".into()),
+                look: 0,
                 host,
                 rooms: vec![Room {
                     id: LOBBY,
@@ -64,6 +70,7 @@ impl Hub {
             strangers: vec![],
             declined: HashMap::new(),
             knocks: VecDeque::new(),
+            heavy: HashMap::new(),
         };
         for (name, mode) in rooms {
             hub.create_room(name, *mode);
@@ -73,6 +80,10 @@ impl Hub {
 
     pub fn set_code(&mut self, code: Option<Code>) {
         self.code = code;
+    }
+
+    pub fn set_look(&mut self, look: u8) {
+        self.state.look = look;
     }
 
     pub fn trusted(&self) -> &HashSet<PeerId> {
@@ -137,6 +148,12 @@ impl Hub {
                     (p.muted, p.deafened) = (muted, deafened);
                 }
             }
+            ClientMsg::Badge(badge) => {
+                if let Some(p) = self.state.peers.iter_mut().find(|p| p.id == from) {
+                    p.badge = badge;
+                }
+            }
+            ClientMsg::Look(look) if is_host => self.state.look = look,
             ClientMsg::Text { room: to, body } if to == room => {
                 return self.text(from, room, body, now_ms);
             }
@@ -300,6 +317,7 @@ impl Hub {
             muted: false,
             deafened: false,
             kx,
+            badge: Badge::of(id),
         });
         self.place(id, LOBBY);
         let mut out = vec![(id, HostMsg::Admitted)];
@@ -307,16 +325,16 @@ impl Hub {
         out
     }
 
-    fn text(&self, from: PeerId, room: RoomId, body: Body, at_ms: u64) -> Out {
+    fn text(&mut self, from: PeerId, room: RoomId, body: Body, at_ms: u64) -> Out {
         let private = self
             .state
             .room(room)
             .is_some_and(|r| r.mode == RoomMode::Private);
         let ok = match &body {
-            Body::Plain(t) => !private && !t.trim().is_empty() && t.chars().count() <= MAX_TEXT,
-            Body::Sealed { bytes, .. } => private && bytes.len() <= MAX_TEXT * 4 + 16,
+            Body::Plain(said) => !private && said.say.is_fine(),
+            Body::Sealed { bytes, .. } => private && bytes.len() <= MAX_PICTURE + 1024,
         };
-        if !ok {
+        if !ok || !self.has_room_for(from, &body, at_ms) {
             return vec![];
         }
         let members = self.state.room(room).map_or(&[][..], |r| &r.members);
@@ -327,6 +345,27 @@ impl Hub {
             body,
         };
         members.iter().map(|to| (*to, msg.clone())).collect()
+    }
+
+    /// Keeps one person from flooding everyone's connection with pictures.
+    fn has_room_for(&mut self, from: PeerId, body: &Body, now: u64) -> bool {
+        let size = match body {
+            Body::Plain(said) => match &said.say {
+                Say::Picture { jpeg, .. } => jpeg.len(),
+                _ => 0,
+            },
+            Body::Sealed { bytes, .. } => bytes.len(),
+        };
+        if size < HEAVY {
+            return true;
+        }
+        let sent = self.heavy.entry(from).or_default();
+        sent.retain(|at| now < at + 10_000);
+        let ok = sent.len() < HEAVY_PER_10_S;
+        if ok {
+            sent.push_back(now);
+        }
+        ok
     }
 
     fn create_room(&mut self, name: &str, mode: RoomMode) -> bool {
@@ -362,6 +401,7 @@ impl Hub {
     fn take_out(&mut self, peer: PeerId) -> bool {
         let before = self.state.peers.len();
         self.state.peers.retain(|p| p.id != peer);
+        self.heavy.remove(&peer);
         for r in &mut self.state.rooms {
             r.members.retain(|m| *m != peer);
         }

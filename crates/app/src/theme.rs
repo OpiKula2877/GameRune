@@ -1,5 +1,5 @@
-//! Colours, type and shapes. Calm slate surfaces, with one warm light that
-//! means "speaking" or "you are here".
+//! Colours, type and shapes. Night-blue stone, with one warm light that means
+//! "speaking" or "you are here".
 
 use std::sync::Arc;
 
@@ -8,25 +8,28 @@ use eframe::egui::{
     Margin, Shadow, Stroke, Style, TextStyle, Theme, vec2,
 };
 
-pub const BASALT: Color32 = Color32::from_rgb(0x23, 0x26, 0x2E);
-pub const SLATE: Color32 = Color32::from_rgb(0x2D, 0x31, 0x3B);
+pub const BASALT: Color32 = Color32::from_rgb(0x17, 0x1B, 0x24);
+pub const SLATE: Color32 = Color32::from_rgb(0x26, 0x2C, 0x39);
 /// Behind the chat and the start screen.
-pub const FLOOR: Color32 = Color32::from_rgb(0x28, 0x2B, 0x34);
-pub const RAISED: Color32 = Color32::from_rgb(0x3A, 0x3F, 0x4B);
-pub const RAISED_MORE: Color32 = Color32::from_rgb(0x46, 0x4C, 0x5A);
+pub const FLOOR: Color32 = Color32::from_rgb(0x1E, 0x23, 0x2E);
+pub const RAISED: Color32 = Color32::from_rgb(0x32, 0x3A, 0x4A);
+pub const RAISED_MORE: Color32 = Color32::from_rgb(0x41, 0x4B, 0x5E);
 /// Fields you write into on [`FLOOR`].
-pub const WELL: Color32 = Color32::from_rgb(0x1B, 0x1E, 0x25);
-pub const EDGE: Color32 = Color32::from_rgb(0x5A, 0x61, 0x70);
-pub const CHALK: Color32 = Color32::from_rgb(0xE6, 0xE4, 0xDC);
+pub const WELL: Color32 = Color32::from_rgb(0x15, 0x19, 0x21);
+pub const EDGE: Color32 = Color32::from_rgb(0x5D, 0x6A, 0x82);
+pub const CHALK: Color32 = Color32::from_rgb(0xEF, 0xEA, 0xDD);
 /// Message text, a little calmer than names.
-pub const PAPER: Color32 = Color32::from_rgb(0xD4, 0xD3, 0xCC);
-pub const LICHEN: Color32 = Color32::from_rgb(0xA3, 0xAF, 0xA0);
+pub const PAPER: Color32 = Color32::from_rgb(0xD8, 0xD6, 0xCD);
+pub const LICHEN: Color32 = Color32::from_rgb(0xA3, 0xB2, 0xB0);
 pub const AMBER: Color32 = Color32::from_rgb(0xF2, 0xB5, 0x44);
 pub const ON_AMBER: Color32 = Color32::from_rgb(0x2A, 0x1C, 0x04);
 pub const CINNABAR: Color32 = Color32::from_rgb(0xE0, 0x60, 0x4C);
 /// Cinnabar as text needs more light to be readable.
 pub const CINNABAR_TEXT: Color32 = Color32::from_rgb(0xF0, 0x86, 0x74);
 pub const ON_CINNABAR: Color32 = Color32::from_rgb(0x1E, 0x0C, 0x09);
+
+/// How much is struck off the corners of buttons.
+pub const CUT: f32 = 5.0;
 
 pub const TEXT: f32 = 15.5;
 pub const SMALL: f32 = 13.5;
@@ -124,8 +127,8 @@ fn style(still: bool) -> Style {
     v.panel_fill = FLOOR;
     v.window_fill = SLATE;
     v.window_stroke = Stroke::new(1.0, RAISED_MORE);
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(3);
+    v.menu_corner_radius = CornerRadius::same(3);
     let shadow = Shadow {
         offset: [0, 6],
         blur: 20,
@@ -155,7 +158,7 @@ fn style(still: bool) -> Style {
         state.weak_bg_fill = fill;
         state.bg_stroke = edge;
         state.fg_stroke = Stroke::new(1.5, CHALK);
-        state.corner_radius = CornerRadius::same(6);
+        state.corner_radius = CornerRadius::same(3);
         state.expansion = 0.0;
     }
     // Empty radio buttons and check boxes have to stand out on every surface.

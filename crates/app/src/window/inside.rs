@@ -1,9 +1,8 @@
 //! The server page: rooms with their people, the chat, and the voice dock.
 
-use chrono::{DateTime, Local, Utc};
 use eframe::egui::{
-    self, Align, CentralPanel, Color32, CornerRadius, Frame, Key, Label, Layout, Margin, Panel,
-    Popup, RichText, ScrollArea, Slider, Ui, vec2,
+    self, Align, CentralPanel, Color32, Frame, Label, Layout, Margin, Panel, Popup, Rect, RichText,
+    ScrollArea, Slider, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use gamerune_net::{Command, Phase};
 use gamerune_proto::{
@@ -11,18 +10,21 @@ use gamerune_proto::{
     msg::{Knock, LOBBY, Peer, Room, RoomId, RoomMode, clean_name},
 };
 
-use super::{App, Dialog, note, pressed_enter, small, strip, title};
+use super::{
+    App, Dialog,
+    frame::{BAR, heading, mesa},
+    note, pressed_enter, small, strip, title,
+};
 use crate::{
-    slash::{self, Slash, Typed},
-    symbols as pictures,
+    carve::{self, Icon, plate},
+    slash, symbols as pictures,
     text::{Lang, Text},
     theme::*,
     voice::TalkMode,
-    widgets::{Kind, Row, button, button_if, clip, field, row},
+    widgets::{
+        Kind, Lead, Row, button, button_if, button_with, clip, field, icon_button, plated, row,
+    },
 };
-
-/// Messages by one person this close together share one heading.
-const TOGETHER_MS: u64 = 5 * 60 * 1000;
 
 fn mode_name(mode: RoomMode, t: &Text) -> &'static str {
     match mode {
@@ -40,20 +42,21 @@ fn mode_note(mode: RoomMode, t: &Text) -> &'static str {
     }
 }
 
+fn mode_icon(room: &Room) -> Icon {
+    match room.mode {
+        _ if room.id == LOBBY => Icon::Door,
+        RoomMode::Voice => Icon::Sound,
+        RoomMode::Silent => Icon::Words,
+        RoomMode::Private => Icon::Lock,
+    }
+}
+
 fn room_name<'a>(room: &'a Room, t: &Text) -> &'a str {
     if room.id == LOBBY {
         t.lobby
     } else {
         &room.name
     }
-}
-
-fn clock(at_ms: u64) -> String {
-    let at = i64::try_from(at_ms).ok();
-    let at = at.and_then(DateTime::<Utc>::from_timestamp_millis);
-    at.map_or(String::new(), |at| {
-        at.with_timezone(&Local).format("%H:%M").to_string()
-    })
 }
 
 /// Four pictures with their words, so they can also be read out.
@@ -75,7 +78,7 @@ pub(super) fn symbols(
             let word = s.word(lang);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, word));
             let painter = ui.painter();
-            painter.rect_filled(rect, CornerRadius::same(8), fill);
+            painter.add(plate(rect, 6.0, fill, Stroke::NONE));
             let center = egui::Align2::CENTER_CENTER;
             let picture = rect.center() - vec2(0.0, height * 0.13);
             painter.text(picture, center, s.picture, body(size), CHALK);
@@ -94,9 +97,44 @@ impl App {
             self.on_the_way(ui);
             return;
         }
+        let look = self.core.look();
+        self.head(ui, look, BAR + 98.0, App::sign_post);
         self.dock(ui);
         self.rooms(ui);
         self.chat(ui);
+    }
+
+    /// The name of the server and its code, standing in the landscape.
+    fn sign_post(&mut self, ui: &mut Ui, land: Rect) {
+        let t = self.text();
+        let Some(call) = &self.core.call else { return };
+        let people = call.state.as_ref().map_or(0, |s| s.peers.len());
+        let name = call.title().to_owned();
+        let code = call.code.as_ref().map(ToString::to_string);
+        heading(ui, land, 28.0, &name, Some(&(t.people)(people)));
+        let Some(code) = code else { return };
+        let galley = clip(ui, &code, mono(20.0), CHALK, 420.0);
+        let size = galley.size();
+        let left = land.right() - 74.0 - size.x;
+        mesa(ui, land, left - 16.0, land.right() - 18.0, 50.0);
+        let rect = Rect::from_min_max(
+            pos2(left, land.bottom() - 42.0),
+            pos2(land.right() - 20.0, land.bottom() - 8.0),
+        );
+        let layout = Layout::left_to_right(Align::Center);
+        ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(galley);
+            let copied = ui.input(|i| i.time) - self.copied_at < 2.0;
+            let (label, color) = if copied {
+                (t.copied, AMBER)
+            } else {
+                (t.copy_code, LICHEN)
+            };
+            if icon_button(ui, Icon::Copy, label, 34.0, color).clicked() {
+                self.copy(ui.ctx(), code);
+            }
+        });
     }
 
     // Rooms and people
@@ -107,10 +145,10 @@ impl App {
             .exact_size(290.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(SLATE).inner_margin(Margin {
-                left: 10,
-                right: 10,
-                top: 12,
+            .frame(Frame::new().fill(FLOOR).inner_margin(Margin {
+                left: 14,
+                right: 6,
+                top: 8,
                 bottom: 12,
             }))
             .show(ui, |ui| {
@@ -122,7 +160,7 @@ impl App {
                         ..Margin::ZERO
                     }))
                     .show(ui, |ui| {
-                        if button(ui, t.new_room, Kind::Quiet).clicked() {
+                        if button_with(ui, Some(Icon::Plus), t.new_room, Kind::Quiet).clicked() {
                             self.dialog = Some(Dialog::Room {
                                 id: None,
                                 name: String::new(),
@@ -150,13 +188,13 @@ impl App {
         let Some(call) = &self.core.call else { return };
         let (me, hosting) = (call.me, call.hosting);
         let here = room.members.contains(&me);
-        let fill = if here { RAISED } else { Color32::TRANSPARENT };
+        let fill = if here { RAISED } else { SLATE };
         let knocks = if room.id == LOBBY {
             call.knocks.clone()
         } else {
             vec![]
         };
-        Frame::new().fill(fill).corner_radius(8).show(ui, |ui| {
+        plated(ui, fill, Margin::ZERO, |ui| {
             let name = room_name(room, t);
             let note = match room.mode {
                 RoomMode::Voice => "",
@@ -165,12 +203,11 @@ impl App {
             };
             let header = Row {
                 label: name,
-                spoken: name,
+                lead: Lead::Icon(mode_icon(room)),
                 note,
-                note_color: LICHEN,
+                signs: &[],
                 font: bold(16.0),
                 color: CHALK,
-                level: None,
                 height: 40.0,
                 selected: here,
                 clickable: !here,
@@ -205,12 +242,12 @@ impl App {
     fn person(&mut self, ui: &mut Ui, p: &Peer, me: PeerId, hosting: bool) {
         let t = self.text();
         let level = self.level(p.id, me);
-        let state = if p.deafened {
-            t.deafened
+        let (state, signs): (_, &[Icon]) = if p.deafened {
+            (t.deafened, &[Icon::PhonesOff, Icon::MicOff])
         } else if p.muted {
-            t.muted
+            (t.muted, &[Icon::MicOff])
         } else {
-            ""
+            ("", &[])
         };
         let response = ui
             .push_id(p.id, |ui| {
@@ -218,13 +255,12 @@ impl App {
                     ui,
                     &Row {
                         label: &p.name,
-                        spoken: &p.name,
+                        lead: Lead::Stone(p.badge, level),
                         note: state,
-                        note_color: CINNABAR_TEXT,
+                        signs,
                         font: body(TEXT),
                         color: if level > 0.02 { CHALK } else { PAPER },
-                        level: Some(level),
-                        height: 32.0,
+                        height: 36.0,
                         selected: false,
                         clickable: p.id != me,
                     },
@@ -264,12 +300,9 @@ impl App {
     fn knock(&mut self, ui: &mut Ui, knock: &Knock) {
         let t = self.text();
         let lang = self.core.settings.lang;
-        Frame::new()
-            .fill(BASALT)
-            .corner_radius(8)
-            .outer_margin(Margin::symmetric(6, 4))
-            .inner_margin(Margin::same(10))
-            .show(ui, |ui| {
+        let outer = Frame::new().outer_margin(Margin::symmetric(6, 4));
+        outer.show(ui, |ui| {
+            plated(ui, BASALT, Margin::same(10), |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let text = (t.wants_in)(&knock.name);
                 ui.label(RichText::new(text).font(bold(TEXT)).color(CHALK));
@@ -285,6 +318,7 @@ impl App {
                     }
                 });
             });
+        });
     }
 
     // Chat
@@ -293,9 +327,9 @@ impl App {
         let t = self.text();
         CentralPanel::default()
             .frame(Frame::new().fill(FLOOR).inner_margin(Margin {
-                left: 20,
-                right: 20,
-                top: 14,
+                left: 14,
+                right: 22,
+                top: 8,
                 bottom: 16,
             }))
             .show(ui, |ui| {
@@ -312,7 +346,9 @@ impl App {
                         top: 8,
                         ..Margin::ZERO
                     }))
-                    .show(ui, |ui| self.write(ui, room_name(&room, t), online));
+                    .show(ui, |ui| {
+                        self.write(ui, room.id, room_name(&room, t), online)
+                    });
                 self.lines(ui, room.id);
             });
     }
@@ -322,11 +358,16 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(34.0);
             ui.add_space(8.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), egui::Sense::hover());
+            carve::icon(ui.painter(), mode_icon(room), rect.center(), 20.0, LICHEN);
             let name = clip(ui, room_name(room, t), bold(17.0), CHALK, 260.0);
             ui.label(name);
             ui.add_space(4.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if hosting && room.id != LOBBY && button(ui, t.edit_room, Kind::Quiet).clicked() {
+                if hosting
+                    && room.id != LOBBY
+                    && icon_button(ui, Icon::Pen, t.edit_room, 32.0, LICHEN).clicked()
+                {
                     self.dialog = Some(Dialog::Room {
                         id: Some(room.id),
                         name: room.name.clone(),
@@ -380,146 +421,6 @@ impl App {
         }
     }
 
-    fn lines(&self, ui: &mut Ui, room: RoomId) {
-        let t = self.text();
-        let Some(call) = &self.core.call else { return };
-        let height = ui.available_height();
-        let known = ui.scope_id().with(("chat height", room));
-        ScrollArea::vertical()
-            .id_salt(("chat", room))
-            .auto_shrink(false)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                // Few messages stand at the bottom, next to where you write.
-                let content = ui.data(|d| d.get_temp::<f32>(known)).unwrap_or(0.0);
-                ui.add_space((height - content - 4.0).max(0.0));
-                let top = ui.cursor().top();
-                ui.spacing_mut().item_spacing.y = 5.0;
-                ui.spacing_mut().interact_size.y = 20.0;
-                let mut last: Option<(PeerId, u64)> = None;
-                for line in call.lines(room) {
-                    let follows = last.is_some_and(|(from, at)| {
-                        from == line.from && line.at_ms.saturating_sub(at) < TOGETHER_MS
-                    });
-                    if !follows {
-                        if last.is_some() {
-                            ui.add_space(12.0);
-                        }
-                        ui.horizontal(|ui| {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(&line.name).font(bold(TEXT)).color(CHALK));
-                            small(ui, &clock(line.at_ms));
-                        });
-                    }
-                    last = Some((line.from, line.at_ms));
-                    ui.horizontal(|ui| {
-                        ui.add_space(8.0);
-                        let text = match &line.text {
-                            Some(text) => RichText::new(text).color(PAPER),
-                            None => RichText::new(t.unreadable).color(LICHEN),
-                        };
-                        ui.add(Label::new(text.font(body(TEXT))).wrap());
-                    });
-                }
-                let now = ui.cursor().top() - top;
-                if (now - content).abs() > 0.5 {
-                    ui.data_mut(|d| d.insert_temp(known, now));
-                    ui.ctx().request_repaint();
-                }
-            });
-    }
-
-    fn write(&mut self, ui: &mut Ui, room: &str, online: bool) {
-        let t = self.text();
-        ui.spacing_mut().item_spacing.y = 8.0;
-        let offers: Vec<_> = slash::offer(&self.message).collect();
-        if !offers.is_empty() {
-            self.offers(ui, &offers);
-        } else if let Some(hint) = self.hint {
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                small(ui, hint);
-            });
-        }
-        // Typing goes to the game or to push-to-talk until it is asked for.
-        let wanted = !self.typing
-            && self.dialog.is_none()
-            && ui.memory(|m| m.focused().is_none())
-            && ui.input(|i| {
-                i.key_pressed(Key::Enter)
-                    || i.events
-                        .iter()
-                        .any(|e| matches!(e, egui::Event::Text(s) if s == "/"))
-            });
-        let hint = (t.message_hint)(room);
-        let write = |ui: &mut Ui| field(ui, t.message, &mut self.message, &hint, RAISED);
-        let response = ui.add_enabled_ui(online, write).inner;
-        if wanted {
-            response.request_focus();
-            if ui.input(|i| !i.key_pressed(Key::Enter)) {
-                self.message = "/".into();
-                put_cursor_at_end(ui, response.id, &self.message);
-            }
-        }
-        self.typing |= response.has_focus();
-        if response.changed() {
-            self.hint = None;
-        }
-        if pressed_enter(ui, &response) {
-            response.request_focus();
-            self.enter(ui);
-        }
-    }
-
-    fn offers(&self, ui: &mut Ui, offers: &[&slash::Spec]) {
-        let t = self.text();
-        Frame::new()
-            .fill(SLATE)
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(16, 10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                command_table(ui, offers, t);
-            });
-    }
-
-    fn enter(&mut self, ui: &Ui) {
-        let t = self.text();
-        self.hint = None;
-        let command = match slash::read(&self.message) {
-            Typed::Nothing => return self.message.clear(),
-            Typed::Text(text) => {
-                self.message.clear();
-                return self.core.say(text);
-            }
-            Typed::Incomplete => return self.hint = Some(t.needs_name),
-            Typed::Unknown => return self.hint = Some(t.no_command),
-            Typed::Command(command) => command,
-        };
-        match command {
-            Slash::Help => self.dialog = Some(Dialog::Help),
-            Slash::Mute => self.core.toggle_mute(),
-            Slash::Deafen => self.core.toggle_deafen(),
-            Slash::Join(name) => match self.core.room_named(&name) {
-                Some(room) => self.core.go(room),
-                None => return self.hint = Some(t.no_room),
-            },
-            Slash::New(name) => self.core.send(Command::CreateRoom {
-                name,
-                mode: RoomMode::Voice,
-            }),
-            Slash::Code => {
-                let code = self.core.call.as_ref().and_then(|c| c.code.as_ref());
-                if let Some(code) = code.map(ToString::to_string) {
-                    self.copy(ui.ctx(), code);
-                    self.hint = Some(t.copied);
-                }
-            }
-            Slash::Leave => self.ask_to_leave(),
-        }
-        self.message.clear();
-    }
-
     // Dock
 
     fn dock(&mut self, ui: &mut Ui) {
@@ -530,17 +431,26 @@ impl App {
             .frame(
                 Frame::new()
                     .fill(BASALT)
-                    .inner_margin(Margin::symmetric(20, 0)),
+                    .inner_margin(Margin::symmetric(16, 0)),
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     let s = self.core.voice.state();
                     let off = s.muted || s.deafened;
-                    if button(ui, if off { t.unmute } else { t.mute }, Kind::Plain).clicked() {
+                    let (icon, label) = if off {
+                        (Icon::MicOff, t.unmute)
+                    } else {
+                        (Icon::Mic, t.mute)
+                    };
+                    if button_with(ui, Some(icon), label, Kind::Plain).clicked() {
                         self.core.toggle_mute();
                     }
-                    let deafen = if s.deafened { t.undeafen } else { t.deafen };
-                    if button(ui, deafen, Kind::Plain).clicked() {
+                    let (icon, label) = if s.deafened {
+                        (Icon::PhonesOff, t.undeafen)
+                    } else {
+                        (Icon::Phones, t.deafen)
+                    };
+                    if button_with(ui, Some(icon), label, Kind::Plain).clicked() {
                         self.core.toggle_deafen();
                     }
                     ui.add_space(8.0);
@@ -548,7 +458,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let hosting = self.core.call.as_ref().is_some_and(|c| c.hosting);
                         let leave = if hosting { t.close_server } else { t.leave };
-                        if button(ui, leave, Kind::Danger).clicked() {
+                        if button_with(ui, Some(Icon::Leave), leave, Kind::Danger).clicked() {
                             self.ask_to_leave();
                         }
                         ui.add_space(6.0);
@@ -588,7 +498,7 @@ impl App {
         ui.add(Label::new(text).truncate());
     }
 
-    fn ask_to_leave(&mut self) {
+    pub(super) fn ask_to_leave(&mut self) {
         let others = self
             .core
             .call
@@ -687,7 +597,7 @@ impl App {
     }
 }
 
-fn command_table(ui: &mut Ui, commands: &[&slash::Spec], t: &Text) {
+pub(super) fn command_table(ui: &mut Ui, commands: &[&slash::Spec], t: &Text) {
     ui.spacing_mut().item_spacing.y = 6.0;
     ui.spacing_mut().interact_size.y = 20.0;
     for c in commands {
@@ -712,15 +622,7 @@ fn key_cap(ui: &mut Ui, name: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
     let stroke = egui::Stroke::new(1.0, LICHEN);
     ui.painter()
-        .rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+        .add(plate(rect, 4.0, Color32::TRANSPARENT, stroke));
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, CHALK);
-}
-
-fn put_cursor_at_end(ui: &Ui, id: egui::Id, text: &str) {
-    use egui::text::{CCursor, CCursorRange};
-    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-    let end = CCursor::new(text.chars().count());
-    state.cursor.set_char_range(Some(CCursorRange::one(end)));
-    state.store(ui.ctx(), id);
 }

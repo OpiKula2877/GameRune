@@ -192,6 +192,7 @@ fn commands_work_and_explain_themselves() {
     write(&mut w, "/");
     assert!(w.get_by_label("Message").is_focused());
     assert!(shows(&w, "/join <room name>"));
+    assert!(shows(&w, "/roll <sides>"));
     shot(&mut w, "commands");
     write(&mut w, "join squad");
     press(&mut w, Key::Enter);
@@ -306,4 +307,179 @@ fn nothing_is_a_nameless_button() {
             }
         }
     }
+}
+
+fn hover(w: &mut Window, label: &str) {
+    w.get_by_label(label).hover();
+    w.run_steps(3);
+}
+
+#[test]
+fn messages_can_be_answered_reacted_to_and_taken_back() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut host, mut guest) = together(a.path(), b.path());
+    press(&mut guest, Key::Enter);
+    write(&mut guest, "is everyone ready?");
+    press(&mut guest, Key::Enter);
+    until(&mut [&mut host, &mut guest], "the question", |w| {
+        shows(w[0], "is everyone ready?")
+    });
+
+    // With the pointer.
+    assert!(!shows(&host, "Reply"), "tools stay out of the way");
+    hover(&mut host, "is everyone ready?");
+    assert!(!shows(&host, "Delete for everyone"), "not my message");
+    click(&mut host, "React");
+    shot(&mut host, "faces");
+    click(&mut host, "Fire");
+    until(&mut [&mut host, &mut guest], "the reaction", |w| {
+        w.iter().all(|w| shows(w, "Fire 1"))
+    });
+    click(&mut guest, "Fire 1");
+    until(&mut [&mut host, &mut guest], "two reactions", |w| {
+        w.iter().all(|w| shows(w, "Fire 2"))
+    });
+    hover(&mut host, "is everyone ready?");
+    click(&mut host, "Reply");
+    assert!(shows(&host, "Replying to dan"));
+    write(&mut host, "almost");
+    press(&mut host, Key::Enter);
+    until(&mut [&mut host, &mut guest], "the answer", |w| {
+        w.iter()
+            .all(|w| shows(w, "almost") && w.query_all_by_label("is everyone ready?").count() == 2)
+    });
+    assert!(!shows(&host, "Replying to dan"));
+
+    // With the keyboard alone.
+    press(&mut guest, Key::Enter);
+    assert!(guest.get_by_label("Message").is_focused());
+    press(&mut guest, Key::ArrowUp);
+    write(&mut guest, "1");
+    until(&mut [&mut host, &mut guest], "a thumb", |w| {
+        w.iter().all(|w| shows(w, "Thumbs up 1"))
+    });
+    press(&mut guest, Key::ArrowUp);
+    shot(&mut guest, "answers");
+    press(&mut guest, Key::Delete);
+    until(&mut [&mut host, &mut guest], "taken back", |w| {
+        // What is left is the quote in the answer.
+        w.iter()
+            .all(|w| w.query_all_by_label("is everyone ready?").count() == 1)
+    });
+}
+
+#[test]
+fn polls_dice_hidden_text_and_pictures_reach_the_others() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut host, mut guest) = together(a.path(), b.path());
+    click(&mut host, "Start a poll");
+    assert!(w_disabled(&host, "Ask"));
+    write(&mut host, "Which map?");
+    for (field, text) in [("Answer 1", "Harbour"), ("Answer 2", "Old mill")] {
+        click(&mut host, field);
+        write(&mut host, text);
+    }
+    shot(&mut host, "poll");
+    click(&mut host, "Ask");
+    until(&mut [&mut host, &mut guest], "the poll", |w| {
+        w.iter().all(|w| shows(w, "Harbour, 0 votes"))
+    });
+    click(&mut guest, "Old mill, 0 votes");
+    until(&mut [&mut host, &mut guest], "a vote", |w| {
+        w.iter().all(|w| shows(w, "Old mill, 1 vote"))
+    });
+
+    click(&mut guest, "Roll a die");
+    press(&mut guest, Key::Enter);
+    write(&mut guest, "/hide the chest is a trap");
+    press(&mut guest, Key::Enter);
+    let hidden = "Hidden text, select to read";
+    until(&mut [&mut host, &mut guest], "hidden text", |w| {
+        shows(w[0], hidden)
+    });
+    assert!(!shows(&host, "the chest is a trap"));
+
+    let picture = egui::ColorImage::filled([320, 200], egui::Color32::from_rgb(60, 140, 110));
+    host.event(Event::PasteImage(picture.into()));
+    until(&mut [&mut host, &mut guest], "a preview", |w| {
+        shows(w[0], "Press Enter to send the picture")
+    });
+    press(&mut host, Key::Enter);
+    until(&mut [&mut host, &mut guest], "the picture", |w| {
+        w.iter().all(|w| shows(w, "Picture, sam"))
+    });
+    shot(&mut host, "things");
+    click(&mut host, hidden);
+    assert!(shows(&host, "the chest is a trap"));
+    click(&mut guest, "Picture, sam");
+    assert!(shows(&guest, "Copy picture"));
+    shot(&mut guest, "picture");
+    press(&mut guest, Key::Escape);
+    assert!(!shows(&guest, "Copy picture"));
+}
+
+fn w_disabled(w: &Window, label: &str) -> bool {
+    w.get_by_label(label).accesskit_node().is_disabled()
+}
+
+#[test]
+fn a_new_sign_and_scenery_show_at_once_for_everyone() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mut host, mut guest) = together(a.path(), b.path());
+    click(&mut guest, "Settings");
+    click(&mut guest, "Raven");
+    click(&mut guest, "Jade");
+    click(&mut host, "Settings");
+    click(&mut host, "Forge");
+    until(&mut [&mut host, &mut guest], "the new looks", |w| {
+        w.iter().all(|w| {
+            let state = w.state().core.call.as_ref().unwrap().state.as_ref();
+            let state = state.unwrap();
+            let dan = state.peers.iter().find(|p| p.name == "dan").unwrap();
+            state.look == 1 && (dan.badge.sign, dan.badge.color) == (1, 2)
+        })
+    });
+}
+
+#[test]
+fn the_title_bar_does_what_the_one_of_windows_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(dir.path(), "sam", None);
+    let sent = |w: &Window| {
+        let commands = w.output().viewport_output.values();
+        let all = commands.flat_map(|v| v.commands.clone());
+        all.collect::<Vec<_>>()
+    };
+    for (label, wanted) in [
+        ("Minimize", egui::ViewportCommand::Minimized(true)),
+        ("Maximize", egui::ViewportCommand::Maximized(true)),
+        ("Close window", egui::ViewportCommand::Close),
+    ] {
+        w.get_by_label(label).click();
+        let mut seen = vec![];
+        for _ in 0..3 {
+            w.run_steps(1);
+            seen.extend(sent(&w));
+        }
+        assert!(seen.contains(&wanted), "{label}: {seen:?}");
+    }
+    // A free spot of the landscape moves the window.
+    let free = egui::pos2(700.0, 100.0);
+    w.event(Event::PointerMoved(free));
+    let button = |pressed| Event::PointerButton {
+        pos: free,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    w.event(button(true));
+    w.run_steps(1);
+    assert!(sent(&w).is_empty(), "a click alone moves nothing");
+    w.event(Event::PointerMoved(free + egui::vec2(30.0, 0.0)));
+    let mut seen = vec![];
+    for _ in 0..3 {
+        w.run_steps(1);
+        seen.extend(sent(&w));
+    }
+    assert_eq!(seen, [egui::ViewportCommand::StartDrag]);
 }

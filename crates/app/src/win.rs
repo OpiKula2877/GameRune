@@ -1,13 +1,26 @@
 //! Small things only Windows can tell or do.
 
-use std::{path::Path, ptr::null};
+use std::{
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+};
 
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
-    System::Threading::CreateMutexW,
+    Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    },
+    System::{
+        Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        Threading::CreateMutexW,
+    },
+    UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
+    },
     UI::WindowsAndMessaging::{
-        FindWindowW, IsIconic, MB_ICONERROR, MB_OK, MessageBoxW, SPI_GETCLIENTAREAANIMATION,
-        SW_RESTORE, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+        FindWindowW, GetForegroundWindow, IsIconic, MB_ICONERROR, MB_OK, MessageBoxW,
+        SPI_GETCLIENTAREAANIMATION, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        SystemParametersInfoW,
     },
 };
 
@@ -31,7 +44,7 @@ pub fn complain(title: &str, text: &str) {
     // SAFETY: both texts end with a zero and outlive the call.
     unsafe {
         MessageBoxW(
-            std::ptr::null_mut(),
+            null_mut(),
             text.as_ptr(),
             title.as_ptr(),
             MB_OK | MB_ICONERROR,
@@ -69,4 +82,53 @@ pub fn show_running(title: &str) {
             SetForegroundWindow(window);
         }
     }
+}
+
+/// Rounds the corners of a window that draws its own title bar, and gives its
+/// thin edge the colour of the app. Windows 10 ignores both.
+pub fn dress(window: isize, edge: [u8; 3]) {
+    let round = DWMWCP_ROUND;
+    let edge = u32::from_le_bytes([edge[0], edge[1], edge[2], 0]);
+    let window = window as HANDLE;
+    // SAFETY: both values are four bytes long, as the calls say.
+    unsafe {
+        let corners = DWMWA_WINDOW_CORNER_PREFERENCE as u32;
+        DwmSetWindowAttribute(window, corners, (&raw const round).cast(), 4);
+        let border = DWMWA_BORDER_COLOR as u32;
+        DwmSetWindowAttribute(window, border, (&raw const edge).cast(), 4);
+    }
+}
+
+/// The window in front, which a file dialog then belongs to.
+pub fn front_window() -> isize {
+    // SAFETY: takes no arguments.
+    unsafe { GetForegroundWindow() as isize }
+}
+
+/// Asks for a picture file. Waits for the answer, so not for the window's own
+/// thread.
+pub fn choose_picture(owner: isize, name: &str) -> Option<PathBuf> {
+    let kinds = "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp";
+    let filter = wide(&format!("{name}\0{kinds}\0"));
+    let mut path = vec![0_u16; 4096];
+    let mut ask = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner as HANDLE,
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: the buffers outlive the call, and the filter ends with two zeros.
+    let chosen = unsafe {
+        let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+        let chosen = GetOpenFileNameW(&raw mut ask) != 0;
+        if com {
+            CoUninitialize();
+        }
+        chosen
+    };
+    let end = path.iter().position(|c| *c == 0)?;
+    chosen.then(|| PathBuf::from(String::from_utf16_lossy(&path[..end])))
 }

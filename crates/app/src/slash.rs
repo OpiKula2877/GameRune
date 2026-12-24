@@ -9,6 +9,10 @@ pub enum Slash {
     Deafen,
     Join(String),
     New(String),
+    /// Sides of the die.
+    Roll(u16),
+    Hide(String),
+    Poll,
     Code,
     Leave,
 }
@@ -27,52 +31,85 @@ pub struct Spec {
     pub name: &'static str,
     /// What goes after the name, if anything.
     pub argument: Option<fn(&Text) -> &'static str>,
+    /// It also works without it.
+    pub optional: bool,
     pub meaning: fn(&Text) -> &'static str,
-    make: fn(String) -> Slash,
+    make: fn(String) -> Option<Slash>,
 }
 
-pub const COMMANDS: [Spec; 7] = [
+pub const COMMANDS: [Spec; 10] = [
     Spec {
         name: "join",
         argument: Some(|t| t.room_name),
+        optional: false,
         meaning: |t| t.slash_join,
-        make: Slash::Join,
+        make: |a| Some(Slash::Join(a)),
     },
     Spec {
         name: "new",
         argument: Some(|t| t.room_name),
+        optional: false,
         meaning: |t| t.slash_new,
-        make: Slash::New,
+        make: |a| Some(Slash::New(a)),
+    },
+    Spec {
+        name: "roll",
+        argument: Some(|t| t.sides),
+        optional: true,
+        meaning: |t| t.slash_roll,
+        make: |a| match a.trim_start_matches(['d', 'D']) {
+            "" => Some(Slash::Roll(6)),
+            n => n.parse().ok().filter(|n| *n >= 2).map(Slash::Roll),
+        },
+    },
+    Spec {
+        name: "poll",
+        argument: None,
+        optional: false,
+        meaning: |t| t.slash_poll,
+        make: |_| Some(Slash::Poll),
+    },
+    Spec {
+        name: "hide",
+        argument: Some(|t| t.message),
+        optional: false,
+        meaning: |t| t.slash_hide,
+        make: |a| Some(Slash::Hide(a)),
     },
     Spec {
         name: "mute",
         argument: None,
+        optional: false,
         meaning: |t| t.slash_mute,
-        make: |_| Slash::Mute,
+        make: |_| Some(Slash::Mute),
     },
     Spec {
         name: "deafen",
         argument: None,
+        optional: false,
         meaning: |t| t.slash_deafen,
-        make: |_| Slash::Deafen,
+        make: |_| Some(Slash::Deafen),
     },
     Spec {
         name: "code",
         argument: None,
+        optional: false,
         meaning: |t| t.slash_code,
-        make: |_| Slash::Code,
+        make: |_| Some(Slash::Code),
     },
     Spec {
         name: "leave",
         argument: None,
+        optional: false,
         meaning: |t| t.slash_leave,
-        make: |_| Slash::Leave,
+        make: |_| Some(Slash::Leave),
     },
     Spec {
         name: "help",
         argument: None,
+        optional: false,
         meaning: |t| t.slash_help,
-        make: |_| Slash::Help,
+        make: |_| Some(Slash::Help),
     },
 ];
 
@@ -92,10 +129,10 @@ pub fn read(line: &str) -> Typed {
         return Typed::Unknown;
     };
     let argument = argument.trim();
-    if spec.argument.is_some() && argument.is_empty() {
+    if spec.argument.is_some() && !spec.optional && argument.is_empty() {
         return Typed::Incomplete;
     }
-    Typed::Command((spec.make)(argument.into()))
+    (spec.make)(argument.into()).map_or(Typed::Incomplete, Typed::Command)
 }
 
 /// Commands that fit what has been typed so far.

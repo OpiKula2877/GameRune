@@ -5,6 +5,7 @@ pub mod hub;
 pub mod member;
 pub mod msg;
 pub mod sas;
+pub mod say;
 pub mod seal;
 pub mod voice;
 mod word_table;
